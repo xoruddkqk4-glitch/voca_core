@@ -34,6 +34,8 @@
   };
 
   let searchTimer = null;
+  let lastFocusedBeforeModal = null;
+  let undoSnapshot = null;
 
   const el = {};
 
@@ -43,10 +45,10 @@
       'btnHeaderSample', 'btnHeaderExport', 'btnLoadSample', 'btnClearAll',
       'dropZone', 'fileInput', 'wordbookList',
       'emptyState', 'btnEmptySelectFile', 'btnEmptyLoadSample',
-      'dashboardContent',
+      'dashboardContent', 'singleBookNotice',
       'minCountSlider', 'minCountLabel', 'sliderTicks',
       'presetAll', 'presetHalf', 'presetTwo',
-      'optIgnoreCase', 'optStripIndex', 'optStripParens', 'optStripPunct',
+      'optIgnoreCase', 'optStripIndex', 'optStripParens', 'optStripPunct', 'optAutoPos',
       'kpiGrid', 'bookRatioChart', 'tierChart',
       'heatmapMetricWrap', 'heatmapView', 'vennView', 'metaInsights',
       'explorerMetaDesc', 'tableSearch', 'tableSort', 'pageSizeSelect',
@@ -65,15 +67,35 @@
     });
   }
 
-  function showToast(message, type) {
+  function showToast(message, type, options) {
     if (!el.toastContainer) return;
+    const opts = options || {};
     const toast = document.createElement('div');
     toast.className = 'toast' + (type ? ` toast--${type}` : '');
-    toast.textContent = message;
+
+    const textSpan = document.createElement('span');
+    textSpan.textContent = message;
+    toast.appendChild(textSpan);
+
+    const dismiss = () => {
+      toast.classList.add('toast--leaving');
+      setTimeout(() => toast.remove(), 200);
+    };
+
+    if (opts.actionLabel && typeof opts.onAction === 'function') {
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'toast__undo';
+      actionBtn.textContent = opts.actionLabel;
+      actionBtn.addEventListener('click', () => {
+        opts.onAction();
+        dismiss();
+      });
+      toast.appendChild(actionBtn);
+    }
+
     el.toastContainer.appendChild(toast);
-    setTimeout(() => {
-      toast.remove();
-    }, 3400);
+    setTimeout(dismiss, opts.duration || 3600);
   }
 
   function checkSheetJsAvailability() {
@@ -115,21 +137,26 @@
 
     let added = 0;
     let failed = 0;
+    if (el.dropZone) el.dropZone.classList.add('is-loading');
 
-    // 브라우저가 전달한 FileList 순서 그대로 업로드 순번 부여
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      try {
-        const parsed = await Parser.parseFile(file);
-        const wb = addParsedWordbook(parsed);
-        if (!wb.entries.length) {
-          showToast(`"${wb.name}"에서 유효한 단어를 찾지 못했습니다. [매핑] 버튼으로 열을 확인해 주세요.`, 'error');
+    try {
+      // 브라우저가 전달한 FileList 순서 그대로 업로드 순번 부여
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        try {
+          const parsed = await Parser.parseFile(file);
+          const wb = addParsedWordbook(parsed);
+          if (!wb.entries.length) {
+            showToast(`"${wb.name}"에서 유효한 단어를 찾지 못했습니다. [매핑] 버튼으로 열을 확인해 주세요.`, 'error');
+          }
+          added++;
+        } catch (err) {
+          failed++;
+          showToast(`${file.name}: ${err.message || '파일 처리 오류'}`, 'error');
         }
-        added++;
-      } catch (err) {
-        failed++;
-        showToast(`${file.name}: ${err.message || '파일 처리 오류'}`, 'error');
       }
+    } finally {
+      if (el.dropZone) el.dropZone.classList.remove('is-loading');
     }
 
     if (added > 0) {
@@ -160,13 +187,33 @@
   }
 
   function clearAllWordbooks() {
+    if (!state.wordbooks.length) return;
+    undoSnapshot = {
+      wordbooks: state.wordbooks.slice(),
+      nextId: state.nextId,
+      nextUploadOrder: state.nextUploadOrder,
+      minCount: state.minCount
+    };
     state.wordbooks = [];
     state.nextId = 1;
     state.nextUploadOrder = 1;
     state.analysis = null;
     resetInteractiveFilters();
     renderAll();
-    showToast('업로드된 단어장을 모두 삭제했습니다.');
+    showToast('업로드된 단어장을 모두 삭제했습니다.', '', {
+      actionLabel: '되돌리기',
+      duration: 5000,
+      onAction: () => {
+        if (!undoSnapshot) return;
+        state.wordbooks = undoSnapshot.wordbooks;
+        state.nextId = undoSnapshot.nextId;
+        state.nextUploadOrder = undoSnapshot.nextUploadOrder;
+        state.minCount = undoSnapshot.minCount;
+        undoSnapshot = null;
+        renderAll();
+        showToast('삭제한 단어장을 복원했습니다.', 'success');
+      }
+    });
   }
 
   function reparseAllWordbooks() {
@@ -176,9 +223,12 @@
 
   function renderWordbookCards() {
     if (!el.wordbookList) return;
-    if (el.btnClearAll) {
-      el.btnClearAll.hidden = state.wordbooks.length === 0;
-    }
+    const hasBooks = state.wordbooks.length > 0;
+    if (el.btnClearAll) el.btnClearAll.hidden = !hasBooks;
+    // 빈 상태에서는 대표 온보딩 CTA에 집중하도록 상단 중복 샘플 버튼 숨김
+    if (el.btnHeaderSample) el.btnHeaderSample.hidden = !hasBooks;
+    if (el.btnLoadSample) el.btnLoadSample.hidden = !hasBooks;
+    if (el.dropZone) el.dropZone.classList.toggle('dropzone--compact', hasBooks);
 
     const ordered = state.wordbooks.slice().sort((a, b) => a.uploadOrder - b.uploadOrder);
     el.wordbookList.innerHTML = ordered.map((wb) => `
@@ -459,13 +509,23 @@
           return `<td class="col-meaning">${escapeHtml(txt)}</td>`;
         }).join('');
 
+        const sourceLabel = VC.PosEngine && VC.PosEngine.POS_SOURCE_LABELS
+          ? (VC.PosEngine.POS_SOURCE_LABELS[rec.posSource] || '미확인')
+          : '미확인';
+        const posBadge = rec.pos
+          ? `<span class="pos-badge" title="출처: ${escapeHtml(sourceLabel)}">${escapeHtml(rec.pos)}</span>`
+          : '<span class="pos-badge pos-badge--empty">-</span>';
+
         return `
           <tr>
             <td class="col-num sticky-col-1">${startIdx + i + 1}</td>
-            <td class="col-word sticky-col-2">${escapeHtml(rec.displayWord)}</td>
+            <td class="col-word sticky-col-2">
+              <button type="button" class="word-copy-btn" data-copy-word="${escapeHtml(rec.displayWord)}" title="클릭하여 영단어 복사">${escapeHtml(rec.displayWord)}</button>
+            </td>
             <td class="col-count">${rec.count}/${analysis.activeCount}</td>
             <td class="col-ratio">${rec.ratio.toFixed(1)}%</td>
             <td class="col-tier"><span class="tier-pill ${tierPillClass(rec.count, analysis.activeCount)}">${escapeHtml(rec.tierLabel)}</span></td>
+            <td class="col-pos">${posBadge}</td>
             ${meaningCells}
           </tr>
         `;
@@ -480,6 +540,7 @@
               <th class="col-count">출현 권수</th>
               <th class="col-ratio">출현 비율</th>
               <th class="col-tier">출현 등급</th>
+              <th class="col-pos">품사</th>
               ${theadBooks}
             </tr>
           </thead>
@@ -491,15 +552,23 @@
         const badges = rec.sources.map((s) => `
           <span class="source-badge" style="--wb-color:${escapeHtml(s.color)}">#${s.uploadOrder} ${escapeHtml(s.header)}</span>
         `).join('');
+        const sourceLabel = VC.PosEngine && VC.PosEngine.POS_SOURCE_LABELS
+          ? (VC.PosEngine.POS_SOURCE_LABELS[rec.posSource] || '미확인')
+          : '미확인';
+        const posBadge = rec.pos
+          ? `<span class="pos-badge" title="출처: ${escapeHtml(sourceLabel)}">${escapeHtml(rec.pos)}</span>`
+          : '<span class="pos-badge pos-badge--empty">-</span>';
 
         return `
           <tr>
             <td class="col-num sticky-col-1">${startIdx + i + 1}</td>
-            <td class="col-word sticky-col-2">${escapeHtml(rec.displayWord)}</td>
+            <td class="col-word sticky-col-2">
+              <button type="button" class="word-copy-btn" data-copy-word="${escapeHtml(rec.displayWord)}" title="클릭하여 영단어 복사">${escapeHtml(rec.displayWord)}</button>
+            </td>
             <td class="col-count">${rec.count}/${analysis.activeCount}</td>
             <td class="col-ratio">${rec.ratio.toFixed(1)}%</td>
             <td class="col-meaning">${escapeHtml(rec.mergedMeaning || '-')}</td>
-            <td>${escapeHtml(rec.pos || '-')}</td>
+            <td class="col-pos">${posBadge}</td>
             <td><div class="source-badges">${badges}</div></td>
           </tr>
         `;
@@ -514,7 +583,7 @@
               <th class="col-count">출현 권수</th>
               <th class="col-ratio">출현 비율</th>
               <th>통합 뜻</th>
-              <th>품사</th>
+              <th class="col-pos">품사</th>
               <th>수록 단어장 (업로드 순)</th>
             </tr>
           </thead>
@@ -522,6 +591,19 @@
         </table>
       `;
     }
+
+    el.vocaTableContainer.querySelectorAll('[data-copy-word]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const word = btn.getAttribute('data-copy-word');
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(word)
+            .then(() => showToast(`"${word}" 복사 완료`, 'success', { duration: 1800 }))
+            .catch(() => showToast(`복사하지 못했습니다: ${word}`, 'error', { duration: 2200 }));
+        } else {
+          showToast(`선택한 단어: ${word}`, '', { duration: 1800 });
+        }
+      });
+    });
 
     if (el.paginationBar) {
       const from = startIdx + 1;
@@ -620,8 +702,12 @@
 
     if (el.emptyState) el.emptyState.hidden = true;
     if (el.dashboardContent) el.dashboardContent.hidden = false;
+    if (el.singleBookNotice) el.singleBookNotice.hidden = activeCount !== 1;
 
-    const analysis = Analyzer.analyze(state.wordbooks, { minCount: state.minCount });
+    const analysis = Analyzer.analyze(state.wordbooks, {
+      minCount: state.minCount,
+      autoFillPos: state.normOptions.autoFillPos
+    });
     state.analysis = analysis;
 
     renderControls(analysis);
@@ -672,7 +758,7 @@
     const body = previewRows.map((row, rIdx) => {
       const isHeader = state.mappingDraft.hasHeader && rIdx === state.mappingDraft.headerRowIndex;
       const cells = Array.from({ length: maxCols }, (_, c) => `<td>${escapeHtml(row[c] == null ? '' : row[c])}</td>`).join('');
-      return `<tr style="${isHeader ? 'background:#EEFBF3;font-weight:700;' : ''}"><td class="col-num">${rIdx + 1}${isHeader ? ' (헤더)' : ''}</td>${cells}</tr>`;
+      return `<tr class="${isHeader ? 'is-header-row' : ''}"><td class="col-num">${rIdx + 1}${isHeader ? ' (헤더)' : ''}</td>${cells}</tr>`;
     }).join('');
 
     el.mappingPreview.innerHTML = `
@@ -707,6 +793,7 @@
     const rows = getMappingRows();
     populateColumnSelects(rows, state.mappingDraft.columns);
     renderMappingPreview();
+    lastFocusedBeforeModal = document.activeElement;
     el.mappingModal.hidden = false;
     el.mapColWord.focus();
   }
@@ -715,6 +802,10 @@
     state.mappingTargetId = null;
     state.mappingDraft = null;
     if (el.mappingModal) el.mappingModal.hidden = true;
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+      lastFocusedBeforeModal.focus();
+      lastFocusedBeforeModal = null;
+    }
   }
 
   function applyMappingModal() {
@@ -845,7 +936,8 @@
       [el.optIgnoreCase, 'ignoreCase'],
       [el.optStripIndex, 'stripLeadingIndex'],
       [el.optStripParens, 'stripParentheses'],
-      [el.optStripPunct, 'stripEdgePunctuation']
+      [el.optStripPunct, 'stripEdgePunctuation'],
+      [el.optAutoPos, 'autoFillPos']
     ];
     normMap.forEach(([checkbox, key]) => {
       if (!checkbox) return;
@@ -982,8 +1074,23 @@
     }
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && el.mappingModal && !el.mappingModal.hidden) {
+      if (!el.mappingModal || el.mappingModal.hidden) return;
+      if (e.key === 'Escape') {
         closeMappingModal();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusables = el.mappingModal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     });
   }

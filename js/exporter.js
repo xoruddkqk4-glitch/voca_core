@@ -113,6 +113,11 @@
     const opts = Object.assign({}, DEFAULT_EXPORT_OPTIONS, exportOptions || {});
     const targetRecords = getTargetRecords(analysis, opts);
 
+    const cov = analysis.posCoverage;
+    const covDetail = cov && cov.bySource
+      ? `원본 ${cov.bySource.column || 0} / 뜻 태그 ${cov.bySource['meaning-tag'] || 0} / 사전 ${cov.bySource.dict || 0} / 어미 추론 ${cov.bySource['ko-heuristic'] || 0} / 접미사 ${cov.bySource['en-suffix'] || 0}`
+      : '-';
+
     const aoa = [
       ['VocaCore 공통 어휘 대시보드 요약 보고서'],
       ['생성 일시', kstLabel],
@@ -125,6 +130,8 @@
       [`완전 공통 (${analysis.activeCount}/${analysis.activeCount}권)`, analysis.allCommonCount],
       ['평균 단어장 간 중복률 (Jaccard %)', analysis.avgJaccardPercent],
       ['평균 출현 권수', analysis.avgWordbookCount],
+      ['오프라인 품사 자동 채우기', cov && cov.enabled ? '적용' : '미적용'],
+      ['품사 채움률(%)', cov ? `${cov.fillRatioPercent}% (${cov.filledCount}/${cov.totalCount}) · ${covDetail}` : '-'],
       [],
       ['1. 업로드 순서 고정 단어장별 통계'],
       ['순번', '단어장 이름 (고정 열제목)', '총 고유 단어', '완전 공통', '부분 공통', '단독/미충족', '공통 단어 합계', '공통 비율(%)']

@@ -7,13 +7,14 @@
     ignoreCase: true,
     stripLeadingIndex: true,
     stripParentheses: true,
-    stripEdgePunctuation: true
+    stripEdgePunctuation: true,
+    autoFillPos: true
   };
 
   const HEADER_KEYWORDS = {
     word: ['word', 'voca', 'vocab', 'vocabulary', 'english', 'eng', 'term', 'headword', '단어', '영단어', '어휘', '표제어', '영어'],
     meaning: ['meaning', 'korean', 'kor', 'def', 'definition', 'gloss', 'translation', '뜻', '의미', '한글', '해석', '풀이'],
-    pos: ['pos', 'part', 'partofspeech', '품사'],
+    pos: ['pos', 'part', 'partofspeech', 'wordclass', 'class', 'category', '품사', '품사구분', '어품', '품사영문', '품사한글'],
     unit: ['day', 'unit', 'chapter', 'ch', 'lesson', 'week', 'no', 'num', 'number', 'index', '번호', '단원', '과', '강', '챕터'],
     example: ['example', 'sentence', 'ex', 'sample', '예문', '문장']
   };
@@ -254,16 +255,19 @@
     // Content-based heuristic fallback (headerless files)
     const sampleRows = safeRows.slice(0, 30);
     const colScores = [];
+    const posEngine = VC.PosEngine;
     for (let c = 0; c < maxCols; c++) {
       let engCount = 0;
       let korCount = 0;
       let longEngCount = 0;
+      let posCount = 0;
       let nonEmpty = 0;
 
       for (let r = 0; r < sampleRows.length; r++) {
         const val = String((sampleRows[r] && sampleRows[r][c]) || '').trim();
         if (!val) continue;
         nonEmpty++;
+        if (posEngine && posEngine.isPosToken(val)) posCount++;
         if (isEnglishWordLike(val)) engCount++;
         if (hasHangul(val)) korCount++;
         if (/[A-Za-z]/.test(val) && val.split(/\s+/).length >= 4 && !hasHangul(val)) {
@@ -271,22 +275,30 @@
         }
       }
 
-      colScores.push({ col: c, engCount, korCount, longEngCount, nonEmpty });
+      colScores.push({ col: c, engCount, korCount, longEngCount, posCount, nonEmpty });
     }
 
-    const sortedWord = colScores.slice().sort((a, b) => b.engCount - a.engCount);
+    const posCandidates = colScores
+      .filter((s) => s.nonEmpty >= 3 && s.posCount >= 3 && s.posCount / s.nonEmpty >= 0.5)
+      .sort((a, b) => (b.posCount / b.nonEmpty) - (a.posCount / a.nonEmpty));
+    const detectedPosCol = posCandidates.length ? posCandidates[0].col : -1;
+
+    const sortedWord = colScores
+      .filter((s) => s.col !== detectedPosCol)
+      .slice()
+      .sort((a, b) => b.engCount - a.engCount);
     const wordCol = sortedWord.length && sortedWord[0].engCount > 0 ? sortedWord[0].col : 0;
 
     const sortedMeaning = colScores
-      .filter((s) => s.col !== wordCol)
+      .filter((s) => s.col !== wordCol && s.col !== detectedPosCol)
       .sort((a, b) => b.korCount - a.korCount);
     let meaningCol = sortedMeaning.length && sortedMeaning[0].korCount > 0 ? sortedMeaning[0].col : -1;
-    if (meaningCol === -1 && maxCols >= 2 && wordCol === 0) {
+    if (meaningCol === -1 && maxCols >= 2 && wordCol === 0 && detectedPosCol !== 1) {
       meaningCol = 1;
     }
 
     const sortedExample = colScores
-      .filter((s) => s.col !== wordCol && s.col !== meaningCol)
+      .filter((s) => s.col !== wordCol && s.col !== meaningCol && s.col !== detectedPosCol)
       .sort((a, b) => b.longEngCount - a.longEngCount);
     const exampleCol = sortedExample.length && sortedExample[0].longEngCount > 0 ? sortedExample[0].col : -1;
 
@@ -296,7 +308,7 @@
       columns: {
         word: wordCol,
         meaning: meaningCol,
-        pos: -1,
+        pos: detectedPosCol,
         unit: -1,
         example: exampleCol
       }
@@ -311,6 +323,10 @@
     const posCol = columns ? columns.pos : -1;
     const unitCol = columns ? columns.unit : -1;
     const exampleCol = columns ? columns.example : -1;
+
+    const posEngine = VC.PosEngine;
+    const autoFillPos = !normOptions || normOptions.autoFillPos !== false;
+    const priorityMap = (posEngine && posEngine.POS_SOURCE_PRIORITY) || { column: 5, 'meaning-tag': 4, none: 0 };
 
     const map = new Map();
     const order = [];
@@ -330,11 +346,40 @@
       const rawUnit = unitCol >= 0 ? String(row[unitCol] == null ? '' : row[unitCol]).trim() : '';
       const rawExample = exampleCol >= 0 ? String(row[exampleCol] == null ? '' : row[exampleCol]).trim() : '';
 
+      // 1단계: 원본 품사 열 한글 표준화 → 2단계: 뜻 열 내 명시 품사 태그 추출
+      let resolvedPos = '';
+      let resolvedPosSource = 'none';
+      if (posEngine) {
+        const colPos = posEngine.normalizePosString(rawPos);
+        if (colPos) {
+          resolvedPos = colPos;
+          resolvedPosSource = 'column';
+        } else if (autoFillPos && rawMeaning) {
+          const tagPos = posEngine.extractPosFromMeaning(rawMeaning);
+          if (tagPos) {
+            resolvedPos = tagPos;
+            resolvedPosSource = 'meaning-tag';
+          }
+        }
+      } else if (rawPos) {
+        resolvedPos = rawPos;
+        resolvedPosSource = 'column';
+      }
+
       if (map.has(key)) {
         const existing = map.get(key);
         existing.duplicateCount += 1;
         mergeMeanings(existing.meanings, rawMeaning);
-        if (!existing.pos && rawPos) existing.pos = rawPos;
+        if (resolvedPos) {
+          const curPrio = priorityMap[existing.posSource] || 0;
+          const newPrio = priorityMap[resolvedPosSource] || 0;
+          if (newPrio > curPrio) {
+            existing.pos = resolvedPos;
+            existing.posSource = resolvedPosSource;
+          } else if (newPrio === curPrio && posEngine) {
+            existing.pos = posEngine.mergePosValues(existing.pos, resolvedPos);
+          }
+        }
         if (!existing.unit && rawUnit) existing.unit = rawUnit;
         if (!existing.example && rawExample) existing.example = rawExample;
       } else {
@@ -342,7 +387,8 @@
           key,
           displayWord,
           meanings: mergeMeanings([], rawMeaning),
-          pos: rawPos,
+          pos: resolvedPos,
+          posSource: resolvedPosSource,
           unit: rawUnit,
           example: rawExample,
           duplicateCount: 1

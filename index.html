@@ -8,10 +8,11 @@
   <link rel="icon" type="image/png" href="./.image/voca_core1.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
   <script defer src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script defer src="./js/sample-data.js"></script>
+  <script defer src="./js/pos-engine.js"></script>
   <script defer src="./js/parser.js"></script>
   <script defer src="./js/analyzer.js"></script>
   <script defer src="./js/visualizer.js"></script>
@@ -119,6 +120,10 @@
 
     <!-- 3. 메인 대시보드 -->
     <div id="dashboardContent" class="dashboard-content" hidden>
+      <div id="singleBookNotice" class="single-book-notice" role="status" hidden>
+        현재 <strong>1권</strong>의 단어장만 활성화되어 있습니다. 2권 이상 업로드하거나 활성화하면 공통 어휘 비율과 상호 교집합 비교 차트가 활성화됩니다.
+      </div>
+
       <!-- 분석 기준 컨트롤 바 -->
       <section class="panel controls-bar" aria-label="공통 어휘 추출 및 정규화 기준">
         <div class="controls-bar__group controls-bar__group--threshold">
@@ -158,6 +163,10 @@
             <label class="toggle-pill">
               <input type="checkbox" id="optStripPunct" checked>
               <span>양끝 구두점 제거</span>
+            </label>
+            <label class="toggle-pill toggle-pill--pos" title="원본 품사 열 → 뜻 내 태그 추출 → 내장 사전 + 한국어 어미 + 영어 접미사 추론">
+              <input type="checkbox" id="optAutoPos" checked>
+              <span>오프라인 품사 자동 채우기</span>
             </label>
           </div>
         </div>
@@ -203,8 +212,8 @@
             </div>
             <div class="viz-controls">
               <div class="segmented" role="tablist" aria-label="교집합 시각화 탭">
-                <button type="button" class="segmented__btn is-active" role="tab" aria-selected="true" data-viz-tab="heatmap">쌍별 히트맵</button>
-                <button type="button" class="segmented__btn" role="tab" aria-selected="false" data-viz-tab="venn">벤 다이어그램 (2~3권)</button>
+                <button type="button" class="segmented__btn is-active" id="tabHeatmap" role="tab" aria-selected="true" aria-controls="heatmapView" data-viz-tab="heatmap">쌍별 히트맵</button>
+                <button type="button" class="segmented__btn" id="tabVenn" role="tab" aria-selected="false" aria-controls="vennView" data-viz-tab="venn">벤 다이어그램 (2~3권)</button>
               </div>
               <div class="segmented segmented--sm" id="heatmapMetricWrap" role="group" aria-label="히트맵 지표 선택">
                 <button type="button" class="segmented__btn is-active" data-metric="inclusion">포함률 %</button>
@@ -213,8 +222,8 @@
             </div>
           </div>
           <div class="viz-card__body">
-            <div id="heatmapView"></div>
-            <div id="vennView" hidden></div>
+            <div id="heatmapView" role="tabpanel" aria-labelledby="tabHeatmap"></div>
+            <div id="vennView" role="tabpanel" aria-labelledby="tabVenn" hidden></div>
           </div>
         </article>
 

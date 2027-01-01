@@ -51,6 +51,17 @@
 
   function analyze(wordbooks, options) {
     const opts = options || {};
+    const autoFillPos = opts.autoFillPos !== false;
+    const posEngine = VC.PosEngine;
+    const posPriority = (posEngine && posEngine.POS_SOURCE_PRIORITY) || {
+      column: 5,
+      'meaning-tag': 4,
+      dict: 3,
+      'ko-heuristic': 2,
+      'en-suffix': 1,
+      none: 0
+    };
+
     const orderedWordbooks = (wordbooks || [])
       .filter((wb) => wb && wb.active)
       .slice()
@@ -86,6 +97,13 @@
         pairwiseMatrix: [],
         topPair: null,
         posDistribution: [],
+        posCoverage: {
+          enabled: autoFillPos,
+          filledCount: 0,
+          totalCount: 0,
+          fillRatioPercent: 0,
+          bySource: { column: 0, 'meaning-tag': 0, dict: 0, 'ko-heuristic': 0, 'en-suffix': 0, none: 0 }
+        },
         topCommonWords: [],
         allMentionedWordsSorted: [],
         commonWords: [],
@@ -108,6 +126,11 @@
         bookKeySets[bookIdx].add(key);
 
         const meaningStr = (entry.meanings || []).join(', ');
+        const entryPos = posEngine
+          ? (entry.pos ? posEngine.normalizePosString(entry.pos) : '')
+          : (entry.pos || '');
+        const entryPosSource = entryPos ? (entry.posSource || 'column') : 'none';
+
         const sourceInfo = {
           wordbookId: wb.id,
           uploadOrder: wb.uploadOrder,
@@ -115,7 +138,8 @@
           header: fixedHeader,
           color: wb.color,
           meaning: meaningStr,
-          pos: entry.pos || '',
+          pos: entryPos,
+          posSource: entryPosSource,
           unit: entry.unit || '',
           example: entry.example || ''
         };
@@ -127,7 +151,8 @@
             sources: [sourceInfo],
             sourceMap: { [wb.id]: sourceInfo },
             bitmask: 1 << bookIdx,
-            pos: entry.pos || '',
+            pos: entryPos,
+            posSource: entryPosSource,
             meaningsRaw: entry.meanings ? entry.meanings.slice() : []
           });
         } else {
@@ -136,7 +161,16 @@
             rec.sources.push(sourceInfo);
             rec.sourceMap[wb.id] = sourceInfo;
             rec.bitmask |= (1 << bookIdx);
-            if (!rec.pos && entry.pos) rec.pos = entry.pos;
+            if (entryPos) {
+              const curPrio = posPriority[rec.posSource] || 0;
+              const newPrio = posPriority[entryPosSource] || 0;
+              if (newPrio > curPrio) {
+                rec.pos = entryPos;
+                rec.posSource = entryPosSource;
+              } else if (newPrio === curPrio && posEngine) {
+                rec.pos = posEngine.mergePosValues(rec.pos, entryPos);
+              }
+            }
             if (entry.meanings && entry.meanings.length) {
               rec.meaningsRaw.push(...entry.meanings);
             }
@@ -151,11 +185,32 @@
       const ratio = activeCount > 0 ? round1((count / activeCount) * 100) : 0;
       const mergedMeaning = mergeUniqueStrings(rec.meaningsRaw).join(', ');
 
+      // 1·2단계에서 품사가 비어 있으면 모든 단어장 뜻을 모아 3단계 오프라인 추론 수행
+      let finalPos = rec.pos || '';
+      let finalPosSource = rec.posSource || 'none';
+      if (posEngine) {
+        if (finalPos) {
+          finalPos = posEngine.normalizePosString(finalPos);
+          if (!finalPos) finalPosSource = 'none';
+        }
+        if (!finalPos && autoFillPos) {
+          const resolved = posEngine.resolvePos({
+            word: rec.displayWord,
+            rawPos: '',
+            meanings: rec.meaningsRaw,
+            autoFillPos: true
+          });
+          finalPos = resolved.pos;
+          finalPosSource = resolved.source;
+        }
+      }
+
       return {
         key: rec.key,
         displayWord: rec.displayWord,
         mergedMeaning,
-        pos: rec.pos,
+        pos: finalPos,
+        posSource: finalPosSource,
         count,
         ratio,
         tierLabel: getTierLabel(count, activeCount),
@@ -327,13 +382,37 @@
       ? round1(jaccardValues.reduce((a, b) => a + b, 0) / jaccardValues.length)
       : 0;
 
-    // 품사 분포 집계 (품사 데이터가 존재할 때)
+    // 품사 채움률 및 출처별 집계 (전체 고유 어휘 기준)
+    const bySource = { column: 0, 'meaning-tag': 0, dict: 0, 'ko-heuristic': 0, 'en-suffix': 0, none: 0 };
+    let filledPosCount = 0;
+    allMentionedWordsSorted.forEach((w) => {
+      const srcKey = Object.prototype.hasOwnProperty.call(bySource, w.posSource) ? w.posSource : 'none';
+      if (w.pos) {
+        filledPosCount++;
+        bySource[srcKey] += 1;
+      } else {
+        bySource.none += 1;
+      }
+    });
+    const posCoverage = {
+      enabled: autoFillPos,
+      filledCount: filledPosCount,
+      totalCount: unionCount,
+      fillRatioPercent: unionCount > 0 ? round1((filledPosCount / unionCount) * 100) : 0,
+      bySource
+    };
+
+    // 품사 분포 집계 (복수 품사 "명사, 동사" 분리 집계)
     const posCounts = new Map();
     const posSource = commonWords.length ? commonWords : allMentionedWordsSorted;
     posSource.forEach((w) => {
-      const p = String(w.pos || '').trim().toLowerCase();
-      if (!p) return;
-      posCounts.set(p, (posCounts.get(p) || 0) + 1);
+      const raw = String(w.pos || '').trim();
+      if (!raw) return;
+      raw.split(',').forEach((token) => {
+        const p = token.trim();
+        if (!p) return;
+        posCounts.set(p, (posCounts.get(p) || 0) + 1);
+      });
     });
     const posTotal = Array.from(posCounts.values()).reduce((a, b) => a + b, 0);
     const posDistribution = Array.from(posCounts.entries())
@@ -343,7 +422,7 @@
         ratioPercent: posTotal > 0 ? round1((count / posTotal) * 100) : 0
       }))
       .sort((a, b) => b.count - a.count)
-      .slice(0, 6);
+      .slice(0, 8);
 
     const topCommonWords = allMentionedWordsSorted.slice(0, 12);
 
@@ -366,6 +445,7 @@
       pairwiseMatrix,
       topPair,
       posDistribution,
+      posCoverage,
       topCommonWords,
       allMentionedWordsSorted,
       commonWords,

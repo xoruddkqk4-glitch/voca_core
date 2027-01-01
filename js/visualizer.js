@@ -16,24 +16,44 @@
     return Number(n || 0).toLocaleString('ko-KR');
   }
 
+  const COLORS = {
+    forest: '#114B2C',
+    emerald: '#1E7F4B',
+    emeraldMid: '#267A4D',
+    emeraldMidBorder: '#1E643E',
+    sage: '#4DB57B',
+    mint: '#9CE0B6',
+    mintBorder: '#7FD19E',
+    mintPale: '#E3F6EA',
+    mintPaleBorder: '#C6EBD3',
+    unique: '#CBD5CE',
+    surfaceMuted: '#F4F7F5',
+    borderMuted: '#DCE8E0',
+    textDark: '#0F2418',
+    textMuted: '#435A4C',
+    white: '#FFFFFF',
+    cobalt: '#2B6CB0',
+    teal: '#0D7377'
+  };
+
   function tierColor(tier, activeCount) {
-    if (activeCount <= 1) return '#114B2C';
-    if (tier === activeCount) return '#114B2C';
+    if (activeCount <= 1) return COLORS.forest;
+    if (tier === activeCount) return COLORS.forest;
     const ratio = (tier - 1) / (activeCount - 1);
-    if (ratio >= 0.65) return '#1E7F4B';
-    if (ratio >= 0.35) return '#4DB57B';
-    if (tier >= 2) return '#9CE0B6';
-    return '#CBD5CE';
+    if (ratio >= 0.65) return COLORS.emerald;
+    if (ratio >= 0.35) return COLORS.sage;
+    if (tier >= 2) return COLORS.mint;
+    return COLORS.unique;
   }
 
   function heatmapStyle(pct) {
     const p = Math.max(0, Math.min(100, Number(pct || 0)));
-    if (p >= 70) return { bg: '#114B2C', fg: '#FFFFFF', border: '#114B2C' };
-    if (p >= 50) return { bg: '#1E7F4B', fg: '#FFFFFF', border: '#1E7F4B' };
-    if (p >= 35) return { bg: '#4BA974', fg: '#FFFFFF', border: '#3E9464' };
-    if (p >= 20) return { bg: '#9CE0B6', fg: '#0F2418', border: '#7FD19E' };
-    if (p > 0) return { bg: '#E3F6EA', fg: '#114B2C', border: '#C6EBD3' };
-    return { bg: '#F4F7F5', fg: '#5B7064', border: '#DCE8E0' };
+    if (p >= 70) return { bg: COLORS.forest, fg: COLORS.white, border: COLORS.forest };
+    if (p >= 50) return { bg: COLORS.emerald, fg: COLORS.white, border: COLORS.emerald };
+    if (p >= 35) return { bg: COLORS.emeraldMid, fg: COLORS.white, border: COLORS.emeraldMidBorder };
+    if (p >= 20) return { bg: COLORS.mint, fg: COLORS.textDark, border: COLORS.mintBorder };
+    if (p > 0) return { bg: COLORS.mintPale, fg: COLORS.forest, border: COLORS.mintPaleBorder };
+    return { bg: COLORS.surfaceMuted, fg: COLORS.textMuted, border: COLORS.borderMuted };
   }
 
   function renderKpis(container, analysis) {
@@ -451,10 +471,25 @@
         </div>
       `;
 
+    const cov = analysis.posCoverage;
+    const covText = cov && cov.totalCount > 0
+      ? (() => {
+        const s = cov.bySource || {};
+        const parts = [];
+        if (s.column) parts.push(`원본 ${s.column}`);
+        if (s['meaning-tag']) parts.push(`뜻 태그 ${s['meaning-tag']}`);
+        if (s.dict) parts.push(`사전 ${s.dict}`);
+        if (s['ko-heuristic']) parts.push(`어미 추론 ${s['ko-heuristic']}`);
+        if (s['en-suffix']) parts.push(`접미사 ${s['en-suffix']}`);
+        return `채움률 ${cov.fillRatioPercent.toFixed(1)}% (${cov.filledCount}/${cov.totalCount})${parts.length ? ' · ' + parts.join(' / ') : ''}`;
+      })()
+      : '';
+
     const posHtml = analysis.posDistribution.length
       ? `
         <div>
           <h3 class="insight-block__title">품사별 비율 (${analysis.commonCount > 0 ? `${analysis.effectiveMinCount}권+ 기준` : '전체'})</h3>
+          ${covText ? `<div class="pos-source-meta">${escapeHtml(covText)}</div>` : ''}
           <div class="pos-bars">
             ${analysis.posDistribution.map((p) => `
               <div class="pos-bar-row">
@@ -471,7 +506,7 @@
       : `
         <div>
           <h3 class="insight-block__title">품사 분포</h3>
-          <p class="heatmap-note" style="margin:0">품사 열이 매핑된 경우 자동으로 품사 비율이 표시됩니다.</p>
+          <p class="heatmap-note heatmap-note--flush">품사 열을 매핑하거나 <strong>오프라인 품사 자동 채우기</strong> 옵션을 켜면 품사 비율이 표시됩니다.</p>
         </div>
       `;
 
