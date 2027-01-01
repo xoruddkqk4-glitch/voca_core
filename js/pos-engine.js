@@ -932,9 +932,94 @@
     return { pos: '', source: 'none' };
   }
 
+  function cleanAndExpandPhrase(rawPhrase) {
+    let base = String(rawPhrase == null ? '' : rawPhrase)
+      .replace(/^(?:[①-⑳•·▪▸\-*]+|\(\d{1,2}\)|\d{1,2}\s*[.)\]:\-])\s*/u, '')
+      .replace(/\s*(?:[①-⑳]|\(\d{1,2}\)|\d{1,2}[.)])\s*$/u, '')
+      .trim();
+    if (!base) return [];
+
+    // 괄호 보충 설명 제거 (제거 후 내용이 남는 경우에만 적용)
+    const withoutParens = base
+      .replace(/\([^)]*\)|（[^）]*）|〈[^〉]*〉|《[^》]*》/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (withoutParens) {
+      base = withoutParens;
+    }
+
+    // 대괄호 대체어 확장: 예) "보상[배상]하다" -> ["보상하다", "배상하다"]
+    let queue = [base];
+    const altRe = /^(.*?)([가-힣]+)\[([가-힣,/·\s]+)\]([가-힣]*)(.*)$/;
+    for (let iter = 0; iter < 4; iter++) {
+      let expandedAny = false;
+      const nextQueue = [];
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        const m = altRe.exec(item);
+        if (!m) {
+          nextQueue.push(item);
+          continue;
+        }
+        const before = m[1];
+        const head = m[2];
+        const inner = m[3];
+        const tail = m[4];
+        const after = m[5];
+        const alts = inner
+          .split(/[,/·]+/)
+          .map((a) => a.trim())
+          .filter((a) => a && !isPosToken(a));
+        if (!alts.length) {
+          nextQueue.push(item);
+          continue;
+        }
+        expandedAny = true;
+        nextQueue.push(before + head + tail + after);
+        alts.forEach((alt) => {
+          nextQueue.push(before + alt + tail + after);
+        });
+      }
+      queue = nextQueue;
+      if (!expandedAny) break;
+    }
+
+    const cleanedList = [];
+    const seen = new Set();
+    queue.forEach((item) => {
+      let text = String(item || '');
+      const withoutBrackets = text.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (withoutBrackets) {
+        text = withoutBrackets;
+      }
+      text = text
+        .replace(/^(?:[①-⑳•·▪▸\-*]+|\(\d{1,2}\)|\d{1,2}\s*[.)\]:\-])\s*/u, '')
+        .replace(/\s*(?:[①-⑳]|\(\d{1,2}\)|\d{1,2}[.)])\s*$/u, '')
+        .replace(/^[,;/·:\-\s]+|[,;/·:\-\s]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!text || !/[가-힣a-zA-Z]/.test(text)) return;
+      const sig = text.replace(/[~.\s]+/g, '').toLowerCase();
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        cleanedList.push(text);
+      }
+    });
+
+    return cleanedList;
+  }
+
   function splitMeaningPhrases(text) {
-    const str = String(text == null ? '' : text);
-    const out = [];
+    let str = String(text == null ? '' : text);
+    if (!str.trim()) return [];
+
+    // 문장 중간 의미 번호를 줄바꿈 구분자로 변환
+    str = str
+      .replace(/[①-⑳]/gu, '\n')
+      .replace(/(^|[\s,;/·])(?:\(\d{1,2}\)|\d{1,2}[.)])\s*(?=[가-힣~(\[a-zA-Z])/g, '$1\n')
+      .replace(/\s*(?:[①-⑳]|\(\d{1,2}\)|\d{1,2}[.)])\s*$/u, '');
+
+    const rawChunks = [];
     let current = '';
     let depth = 0;
 
@@ -947,16 +1032,21 @@
         depth = Math.max(0, depth - 1);
         current += ch;
       } else if (depth === 0 && (ch === ',' || ch === ';' || ch === '/' || ch === '·' || ch === '\n')) {
-        const cleaned = current.replace(/^(?:[①-⑳•·▪▸\-*]+|\d+\s*[.)\]:\-])\s*/u, '').trim();
-        if (cleaned) out.push(cleaned);
+        const trimmed = current.trim();
+        if (trimmed) rawChunks.push(trimmed);
         current = '';
       } else {
         current += ch;
       }
     }
 
-    const tail = current.replace(/^(?:[①-⑳•·▪▸\-*]+|\d+\s*[.)\]:\-])\s*/u, '').trim();
-    if (tail) out.push(tail);
+    const tail = current.trim();
+    if (tail) rawChunks.push(tail);
+
+    const out = [];
+    rawChunks.forEach((chunk) => {
+      cleanAndExpandPhrase(chunk).forEach((p) => out.push(p));
+    });
     return out;
   }
 
@@ -1086,11 +1176,12 @@
 
     // 형용사 (관형형/수식형)
     const adjModRe = /(?:적인|스러운|로운|없는|있는|같은|만한|당한|되는|하는|했던|알맞은|많은|적은|작은|높은|낮은|깊은|넓은|좁은|짧은|밝은|어두운|가까운|쉬운|어려운|새로운|부드러운|할|될|된|한|운|인|의|적)$/;
-    const adjInNounExcludeRe = /^(?:원인|범인|요인|개인|타인|군인|성인|거인|노인|신인|주인|여인|시인|애인|법인|부인|확인|승인|할인|공인|봉인|각인|낙인|유인|증인|죄인|지인|상인|장인)$/;
+    const adjInNounExcludeRe = /^(?:원인|범인|요인|개인|타인|군인|성인|거인|노인|신인|주인|여인|시인|애인|법인|부인|확인|승인|할인|공인|봉인|각인|낙인|유인|증인|죄인|지인|상인|장인|변호인|대리인|후견인|관리인|발기인|보증인|신청인|참고인|수취인|발신인)$/;
     const adjHanNounExcludeRe = /^(?:제한|기한|시한|국한|극한|하한|상한|권한|원한|북한|남한)$/;
     const adjJeokNounExcludeRe = /^(?:목적|성적|실적|업적|기적|흔적|면적|유적|서적|국적)$/;
     const adjUnNounExcludeRe = /^(?:행운|기운)$/;
     const adjHalNounExcludeRe = /^(?:역할|분할|할)$/;
+    const adjUiNounExcludeRe = /^(?:주의|의의|동의|합의|회의|강의|정의|항의|결의|심의|건의|예의|호의|악의|성의|선의|경의|도의|대의|진의|본의|자의|타의|명의|고의|상의|하의|내의|모의|논의|토의|협의|질의|문의|편의|창의|취의)$/;
     if (
       last.length >= 2 &&
       adjModRe.test(last) &&
@@ -1098,7 +1189,8 @@
       !adjHanNounExcludeRe.test(last) &&
       !adjJeokNounExcludeRe.test(last) &&
       !adjUnNounExcludeRe.test(last) &&
-      !adjHalNounExcludeRe.test(last)
+      !adjHalNounExcludeRe.test(last) &&
+      !adjUiNounExcludeRe.test(last)
     ) {
       return '형용사';
     }
@@ -1137,7 +1229,7 @@
         phrases.forEach((phrase) => {
           const text = phrase.replace(/\s+/g, ' ').trim();
           if (!text) return;
-          const sig = text.replace(/\s+/g, '').toLowerCase();
+          const sig = text.replace(/[~.\s]+/g, '').toLowerCase();
           const seq = seqCounter++;
           const explicitPos = seg.pos || '';
           const inferredPos = classifyKoreanPhrasePos(text);
@@ -1181,7 +1273,7 @@
     };
 
     if (!targetPosList.length) {
-      return getTopFallback(3);
+      return getTopFallback(2);
     }
 
     const pickForPos = (targetPos, maxCount) => {
@@ -1235,8 +1327,10 @@
     };
 
     if (targetPosList.length === 1) {
-      const matched = pickForPos(targetPosList[0], 3);
-      return matched.length ? matched.join(', ') : getTopFallback(3);
+      const pos = targetPosList[0];
+      const matched = pickForPos(pos, 2);
+      const body = matched.length ? matched.join(', ') : getTopFallback(2);
+      return body ? `[${pos}] ${body}` : '';
     }
 
     const parts = [];
@@ -1247,7 +1341,7 @@
       }
     });
 
-    return parts.length ? parts.join(' / ') : getTopFallback(3);
+    return parts.length ? parts.join(' / ') : getTopFallback(2);
   }
 
   VC.PosEngine = {
