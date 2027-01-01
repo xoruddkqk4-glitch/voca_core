@@ -8,7 +8,7 @@
   const state = {
     wordbooks: [],
     nextId: 1,
-    nextUploadOrder: 1, // 업로드 순서 단조 증가 (절대 재정렬 금지)
+    nextUploadOrder: 1, // 업로드 순번 (드래그앤드롭 재정렬 시 1..N으로 동기화)
     minCount: 2,
     normOptions: Object.assign({}, Parser.DEFAULT_NORM_OPTIONS),
     vizTab: 'heatmap',
@@ -36,6 +36,12 @@
   let searchTimer = null;
   let lastFocusedBeforeModal = null;
   let undoSnapshot = null;
+
+  const dragState = {
+    fromId: null,
+    targetId: null,
+    insertAfter: false
+  };
 
   const el = {};
 
@@ -221,6 +227,83 @@
     renderAll();
   }
 
+  function clearDropIndicatorClasses() {
+    if (!el.wordbookList) return;
+    el.wordbookList.querySelectorAll('.wb-card').forEach((card) => {
+      card.classList.remove(
+        'is-drag-over-before',
+        'is-drag-over-after',
+        'is-drag-over-top',
+        'is-drag-over-bottom'
+      );
+    });
+  }
+
+  function clearCardDragClasses() {
+    if (!el.wordbookList) return;
+    el.wordbookList.querySelectorAll('.wb-card').forEach((card) => {
+      card.classList.remove(
+        'is-dragging',
+        'is-drag-over-before',
+        'is-drag-over-after',
+        'is-drag-over-top',
+        'is-drag-over-bottom'
+      );
+    });
+  }
+
+  function resetDragState() {
+    dragState.fromId = null;
+    dragState.targetId = null;
+    dragState.insertAfter = false;
+    clearCardDragClasses();
+  }
+
+  function reorderWordbooks(fromId, targetId, insertAfter) {
+    if (!fromId || !targetId || fromId === targetId) return false;
+    const ordered = state.wordbooks.slice().sort((a, b) => a.uploadOrder - b.uploadOrder);
+    const fromIndex = ordered.findIndex((w) => w.id === fromId);
+    const targetIndex = ordered.findIndex((w) => w.id === targetId);
+    if (fromIndex === -1 || targetIndex === -1) return false;
+
+    const [moved] = ordered.splice(fromIndex, 1);
+    const adjustedTarget = fromIndex < targetIndex ? targetIndex - 1 : targetIndex;
+    const insertIndex = insertAfter ? adjustedTarget + 1 : adjustedTarget;
+    if (insertIndex === fromIndex) return false;
+
+    ordered.splice(insertIndex, 0, moved);
+    ordered.forEach((wb, idx) => {
+      wb.uploadOrder = idx + 1;
+    });
+
+    state.wordbooks = ordered;
+    state.nextUploadOrder = ordered.length + 1;
+    state.tableFilter.vennMask = null;
+    renderAll();
+    showToast(`"${moved.name}" 순서를 #${moved.uploadOrder}(으)로 변경했습니다.`, 'success', { duration: 2200 });
+    return true;
+  }
+
+  function moveWordbookByOffset(wordbookId, delta) {
+    const ordered = state.wordbooks.slice().sort((a, b) => a.uploadOrder - b.uploadOrder);
+    const idx = ordered.findIndex((w) => w.id === wordbookId);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= ordered.length) return false;
+
+    const changed = reorderWordbooks(wordbookId, ordered[nextIdx].id, delta > 0);
+    if (changed && el.wordbookList) {
+      const handle = el.wordbookList.querySelector(`[data-drag-handle="${wordbookId}"]`);
+      if (handle && typeof handle.focus === 'function') handle.focus();
+    }
+    return changed;
+  }
+
+  function isExternalFileDrag(e) {
+    if (dragState.fromId) return false;
+    const types = e && e.dataTransfer && e.dataTransfer.types;
+    return Boolean(types && Array.from(types).includes('Files'));
+  }
+
   function renderWordbookCards() {
     if (!el.wordbookList) return;
     const hasBooks = state.wordbooks.length > 0;
@@ -231,10 +314,20 @@
     if (el.dropZone) el.dropZone.classList.toggle('dropzone--compact', hasBooks);
 
     const ordered = state.wordbooks.slice().sort((a, b) => a.uploadOrder - b.uploadOrder);
+    const canReorder = ordered.length > 1;
     el.wordbookList.innerHTML = ordered.map((wb) => `
-      <div class="wb-card ${wb.active ? '' : 'is-inactive'}" style="--wb-color: ${escapeHtml(wb.color)}" data-card-id="${escapeHtml(wb.id)}">
+      <div class="wb-card ${wb.active ? '' : 'is-inactive'}" style="--wb-color: ${escapeHtml(wb.color)}" data-card-id="${escapeHtml(wb.id)}" draggable="${canReorder ? 'true' : 'false'}">
         <div class="wb-card__top">
-          <span class="wb-order-badge" title="업로드 순서 고정">#${wb.uploadOrder}</span>
+          ${canReorder ? `
+            <button type="button" class="wb-drag-handle" data-drag-handle="${escapeHtml(wb.id)}" aria-label="${escapeHtml(wb.name)} 순서 이동 (드래그 또는 방향키)" title="드래그하거나 방향키로 순서 변경">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="5.5" cy="3.5" r="1.3"/><circle cx="10.5" cy="3.5" r="1.3"/>
+                <circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/>
+                <circle cx="5.5" cy="12.5" r="1.3"/><circle cx="10.5" cy="12.5" r="1.3"/>
+              </svg>
+            </button>
+          ` : ''}
+          <span class="wb-order-badge" title="단어장 순서 (드래그앤드롭으로 변경 가능)">#${wb.uploadOrder}</span>
           <input
             type="text"
             class="wb-name-input"
@@ -260,6 +353,44 @@
         </div>
       </div>
     `).join('');
+
+    if (canReorder) {
+      el.wordbookList.querySelectorAll('.wb-card').forEach((card) => {
+        const nameInput = card.querySelector('.wb-name-input');
+        if (nameInput) {
+          nameInput.addEventListener('focusin', () => {
+            card.draggable = false;
+          });
+          nameInput.addEventListener('focusout', () => {
+            card.draggable = true;
+          });
+        }
+        card.querySelectorAll('.wb-name-input, .wb-active-toggle, .wb-mini-btn').forEach((ctrl) => {
+          ctrl.addEventListener('mousedown', () => {
+            card.draggable = false;
+            window.addEventListener('mouseup', () => {
+              const active = document.activeElement;
+              if (!active || !active.closest || !active.closest('.wb-name-input') || !card.contains(active)) {
+                card.draggable = true;
+              }
+            }, { once: true });
+          });
+        });
+      });
+
+      el.wordbookList.querySelectorAll('[data-drag-handle]').forEach((btn) => {
+        btn.addEventListener('keydown', (e) => {
+          const id = btn.getAttribute('data-drag-handle');
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            moveWordbookByOffset(id, -1);
+          } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            moveWordbookByOffset(id, 1);
+          }
+        });
+      });
+    }
 
     el.wordbookList.querySelectorAll('[data-toggle-id]').forEach((chk) => {
       chk.addEventListener('change', () => {
@@ -868,20 +999,105 @@
       });
       ['dragenter', 'dragover'].forEach((evt) => {
         el.dropZone.addEventListener(evt, (e) => {
+          if (!isExternalFileDrag(e)) return;
           e.preventDefault();
           el.dropZone.classList.add('is-dragover');
         });
       });
-      ['dragleave', 'drop'].forEach((evt) => {
-        el.dropZone.addEventListener(evt, (e) => {
-          e.preventDefault();
-          el.dropZone.classList.remove('is-dragover');
-        });
+      el.dropZone.addEventListener('dragleave', () => {
+        el.dropZone.classList.remove('is-dragover');
       });
       el.dropZone.addEventListener('drop', (e) => {
+        el.dropZone.classList.remove('is-dragover');
+        if (!isExternalFileDrag(e)) return;
+        e.preventDefault();
         if (e.dataTransfer && e.dataTransfer.files) {
           handleFilesUpload(e.dataTransfer.files);
         }
+      });
+    }
+
+    // Wordbook card drag-and-drop reordering
+    if (el.wordbookList) {
+      el.wordbookList.addEventListener('dragstart', (e) => {
+        const card = e.target && e.target.closest ? e.target.closest('.wb-card') : null;
+        if (!card || card.draggable !== true) return;
+        const cardId = card.getAttribute('data-card-id');
+        if (!cardId) return;
+
+        dragState.fromId = cardId;
+        dragState.targetId = null;
+        dragState.insertAfter = false;
+
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try {
+            e.dataTransfer.setData('text/plain', cardId);
+          } catch (_err) {
+            // ignore environments restricting setData
+          }
+        }
+
+        requestAnimationFrame(() => {
+          if (dragState.fromId === cardId) {
+            card.classList.add('is-dragging');
+          }
+        });
+      });
+
+      el.wordbookList.addEventListener('dragover', (e) => {
+        if (!dragState.fromId) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+        const card = e.target && e.target.closest ? e.target.closest('.wb-card') : null;
+        if (!card) return;
+
+        const targetId = card.getAttribute('data-card-id');
+        if (!targetId || targetId === dragState.fromId) {
+          clearDropIndicatorClasses();
+          dragState.targetId = null;
+          return;
+        }
+
+        const rect = card.getBoundingClientRect();
+        const isMultiCol = rect.width * 1.5 < el.wordbookList.clientWidth;
+        const insertAfter = isMultiCol
+          ? (e.clientX > rect.left + rect.width / 2)
+          : (e.clientY > rect.top + rect.height / 2);
+
+        dragState.targetId = targetId;
+        dragState.insertAfter = insertAfter;
+
+        clearDropIndicatorClasses();
+        if (isMultiCol) {
+          card.classList.add(insertAfter ? 'is-drag-over-after' : 'is-drag-over-before');
+        } else {
+          card.classList.add(insertAfter ? 'is-drag-over-bottom' : 'is-drag-over-top');
+        }
+      });
+
+      el.wordbookList.addEventListener('dragleave', (e) => {
+        if (!dragState.fromId) return;
+        if (e.relatedTarget && el.wordbookList.contains(e.relatedTarget)) return;
+        clearDropIndicatorClasses();
+        dragState.targetId = null;
+      });
+
+      el.wordbookList.addEventListener('drop', (e) => {
+        if (!dragState.fromId) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const { fromId, targetId, insertAfter } = dragState;
+        resetDragState();
+        if (targetId && targetId !== fromId) {
+          reorderWordbooks(fromId, targetId, insertAfter);
+        }
+      });
+
+      el.wordbookList.addEventListener('dragend', () => {
+        resetDragState();
       });
     }
 

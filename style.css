@@ -470,6 +470,66 @@ code {
   box-shadow: var(--shadow-sm);
 }
 
+.wb-card[draggable="true"] {
+  cursor: grab;
+}
+
+.wb-card.is-dragging {
+  opacity: 0.42;
+  border-style: dashed;
+  border-color: var(--brand-emerald);
+  box-shadow: none;
+  cursor: grabbing;
+}
+
+.wb-card.is-drag-over-before,
+.wb-card.is-drag-over-after,
+.wb-card.is-drag-over-top,
+.wb-card.is-drag-over-bottom {
+  border-color: var(--brand-emerald);
+  background: var(--brand-mint-soft);
+}
+
+.wb-card.is-drag-over-before::before,
+.wb-card.is-drag-over-after::before,
+.wb-card.is-drag-over-top::before,
+.wb-card.is-drag-over-bottom::before {
+  content: '';
+  position: absolute;
+  background: var(--brand-emerald);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.wb-card.is-drag-over-before::before {
+  top: 6px;
+  bottom: 6px;
+  left: -8px;
+  width: 4px;
+}
+
+.wb-card.is-drag-over-after::before {
+  top: 6px;
+  bottom: 6px;
+  right: -8px;
+  width: 4px;
+}
+
+.wb-card.is-drag-over-top::before {
+  left: 8px;
+  right: 8px;
+  top: -8px;
+  height: 4px;
+}
+
+.wb-card.is-drag-over-bottom::before {
+  left: 8px;
+  right: 8px;
+  bottom: -8px;
+  height: 4px;
+}
+
 .wb-card.is-inactive {
   opacity: 0.56;
   background: var(--surface-subtle);
@@ -479,6 +539,33 @@ code {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.wb-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: grab;
+  flex-shrink: 0;
+  transition: color var(--transition), background var(--transition), border-color var(--transition);
+}
+
+.wb-drag-handle:hover,
+.wb-drag-handle:focus-visible {
+  color: var(--brand-forest);
+  background: var(--brand-mint-soft);
+  border-color: var(--border-subtle);
+}
+
+.wb-drag-handle:active {
+  cursor: grabbing;
 }
 
 .wb-order-badge {
@@ -2233,6 +2320,11 @@ code {
 
   .wb-active-toggle {
     min-width: 44px;
+  }
+
+  .wb-drag-handle {
+    min-width: 36px;
+    min-height: 44px;
   }
 }
 
