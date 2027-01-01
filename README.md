@@ -114,3 +114,10 @@
   - `js/pos-engine.js`에 `parseTaggedMeaningSegments`, `classifyKoreanPhrasePos`, `buildPosMatchedMeaning` 추가 (단일 품사는 해당 품사 뜻만 선별, 복수 품사는 `[품사] 뜻 / [품사] 뜻` 형식으로 품사별 의미 구분 출력)
   - `js/exporter.js` 및 `index.html`의 XLSX/CSV 단어장 시트 기본 열 순서를 `번호 | 영단어 | 의미 | 품사 | 출현 권수 | 출현 비율(%) | 출현 등급 | <각 단어장별 의미들> | 통합 뜻 (참고)`로 개편 (`includeMerged: true`, `includeCheck: false` 기본값 적용 및 빈 상태 열 구조 미리보기 동기화)
 - **검증 결과**: `node --check` 3개 JS 파일(`pos-engine.js`, `exporter.js`, `app.js`) 구문 검사 통과(exit code 0), Node.js 단위·통합 검증 통과(전체 96행 빈 `의미` 셀 0건, `abstract`·`advocate`·`attribute`·`elaborate` 품사 불일치 뜻 제외 확인, 복수 품사 3종 케이스 일치 확인)
+
+## [2027-01-02 01:55] 업데이트 이력 (Commit ID: `c695149`)
+- **수정 내용**: XLSX 단어장 시트 3열(`의미`) 텍스트 형식 일관화 (`js/pos-engine.js`)
+  - 단일·복수 품사 모두 `[품사] 뜻1, 뜻2` / `[품사1] 뜻1, 뜻2 / [품사2] 뜻1, 뜻2` 형식으로 통일 (품사당 대표 뜻 최대 2개)
+  - `splitMeaningPhrases`·`cleanAndExpandPhrase` 고도화: 문장 중간 의미 번호(`1.`, `2.`, `①`, `②`, `(1)` 등) 분리 제거, 괄호 보충 설명(`예산(안)`, `(능력 등을)`) 정리, 대괄호 대체어(`보상[배상]하다`, `옹호[지지]하다`, `경작[재배]하다`) 자동 확장 및 공백·기호 정규화 중복 제거
+  - `classifyKoreanPhrasePos`에 `~인`(변호인·대리인 등) 및 `~의`(합의·동의·정의·회의 등) 명사 예외 목록을 보강해 품사 오분류 방지
+- **검증 결과**: `node --check` (`pos-engine.js`, `exporter.js`, `app.js`) 통과(exit code 0), Node.js 검증 통과(사용자 보고 13개 실제 케이스 및 샘플 4종 96행 전체 `[품사]` 접두어 통일, 잔여 번호·괄호·대괄호 대체어·중복 뜻·빈 셀 0건)
