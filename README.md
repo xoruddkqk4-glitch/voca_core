@@ -33,7 +33,7 @@
    - **언급된 모든 단어 전수 포함 및 정렬**: 기본값으로 전체 합집합(`|U|`)을 **`N권 → N-1권 → N-2권 → … → 1권`(동률 A-Z)** 순으로 정렬
    - **업로드/카드 순서 고정 열제목**: 현재 카드 순서(`uploadOrder`, 초기 업로드 순이며 드래그앤드롭으로 재정렬 시 `1..N` 즉시 동기화)에 따라 열제목과 순서를 고정(동일 이름 충돌 시에만 ` (2)` 최소 접미사 부여)
    - **시트 구성**:
-     - `공통 단어장`: 번호, 영단어, 출현 권수, 출현 비율(%), 출현 등급, `<업로드 단어장 1>` ~ `<업로드 단어장 N>`, 품사(옵션), 통합 뜻 참고(옵션), 암기 체크(옵션)
+     - `공통 단어장`: 번호, 영단어, 의미(4열 품사 매칭 대표/품사별 의미), 품사, 출현 권수, 출현 비율(%), 출현 등급, `<단어장 1>` ~ `<단어장 N>`, 통합 뜻 (참고)(기본 포함), 암기 체크(옵션)
      - `대시보드 요약`: 생성 일시(KST), KPI 요약, 단어장별 통계, 권수별 분포, 쌍별 교집합 요약, 품사 채움률 및 출처 통계
      - `출처 매트릭스`: 업로드 순서 고정 단어장별 `O` / `-` 및 단원(Day/Unit) 표기
      - *(옵션)* `{k}권 공통` / `1권 단독` 시트 분리 및 오프라인 폴백 UTF-8 BOM `.csv` 내보내기
@@ -107,3 +107,10 @@
   - 카드 내부 입력창·체크박스·버튼 조작 시 드래그 충돌 방지 및 `#dropZone` 외부 파일 드래그 전용 분리(`isExternalFileDrag`)
   - 드래그앤드롭 재정렬 시 `uploadOrder`를 `1..N`으로 즉시 재할당하고 `vennMask` 필터 초기화 후 차트·비교 테이블·XLSX/CSV 열 순서 실시간 동기화
 - **검증 결과**: `node --check` 4개 JS 파일(`app.js`, `analyzer.js`, `exporter.js`, `visualizer.js`) 구문 검사 통과(exit code 0), Node.js 재정렬 연동 검증 통과(`어휘끝 5.0` #3→#1 이동 시 `fixedHeaders`·`uploadOrder`·`perWordbook`·`Exporter.buildSheet1Data` 열 순서 일치 확인)
+
+## [2027-01-02 01:46] 업데이트 이력 (Commit ID: `373634e`)
+- **수정 내용**: 섹션 1 `샘플 4종 체험` 중복 버튼 삭제 및 XLSX 단어장 시트 열 순서·품사 매칭 의미 열 개편 (`index.html`, `js/app.js`, `js/pos-engine.js`, `js/exporter.js`)
+  - 섹션 1(`1. 단어장 업로드 및 관리`)의 `샘플 4종 체험`(`#btnLoadSample`) 버튼 및 JS 참조 제거
+  - `js/pos-engine.js`에 `parseTaggedMeaningSegments`, `classifyKoreanPhrasePos`, `buildPosMatchedMeaning` 추가 (단일 품사는 해당 품사 뜻만 선별, 복수 품사는 `[품사] 뜻 / [품사] 뜻` 형식으로 품사별 의미 구분 출력)
+  - `js/exporter.js` 및 `index.html`의 XLSX/CSV 단어장 시트 기본 열 순서를 `번호 | 영단어 | 의미 | 품사 | 출현 권수 | 출현 비율(%) | 출현 등급 | <각 단어장별 의미들> | 통합 뜻 (참고)`로 개편 (`includeMerged: true`, `includeCheck: false` 기본값 적용 및 빈 상태 열 구조 미리보기 동기화)
+- **검증 결과**: `node --check` 3개 JS 파일(`pos-engine.js`, `exporter.js`, `app.js`) 구문 검사 통과(exit code 0), Node.js 단위·통합 검증 통과(전체 96행 빈 `의미` 셀 0건, `abstract`·`advocate`·`attribute`·`elaborate` 품사 불일치 뜻 제외 확인, 복수 품사 3종 케이스 일치 확인)
