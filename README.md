@@ -121,3 +121,9 @@
   - `splitMeaningPhrases`·`cleanAndExpandPhrase` 고도화: 문장 중간 의미 번호(`1.`, `2.`, `①`, `②`, `(1)` 등) 분리 제거, 괄호 보충 설명(`예산(안)`, `(능력 등을)`) 정리, 대괄호 대체어(`보상[배상]하다`, `옹호[지지]하다`, `경작[재배]하다`) 자동 확장 및 공백·기호 정규화 중복 제거
   - `classifyKoreanPhrasePos`에 `~인`(변호인·대리인 등) 및 `~의`(합의·동의·정의·회의 등) 명사 예외 목록을 보강해 품사 오분류 방지
 - **검증 결과**: `node --check` (`pos-engine.js`, `exporter.js`, `app.js`) 통과(exit code 0), Node.js 검증 통과(사용자 보고 13개 실제 케이스 및 샘플 4종 96행 전체 `[품사]` 접두어 통일, 잔여 번호·괄호·대괄호 대체어·중복 뜻·빈 셀 0건)
+
+## [2027-01-02 02:09] 업데이트 이력 (Commit ID: `8420d7f`)
+- **수정 내용**: XLSX 3열(`의미`) 품사별 공통 뜻 우선 정렬 및 전체 뜻 누락 없이 포함 (`js/pos-engine.js`)
+  - `buildPosMatchedMeaning`의 품사당 2개 개수 제한(`slice(0, maxCount)`)을 제거해 4열 품사에 해당하는 모든 고유 뜻을 생략 없이 출력
+  - 정렬 기준을 `공통 등장 빈도(bookIds.size 내림차순) → 명시 품사 태그(bestPriority) → 단어장 순서(bookOrder) → 단어장 내 순서(seq)`로 조정하여 여러 단어장에 공통된 의미가 맨 앞에 오도록 개선
+- **검증 결과**: `node --check js/pos-engine.js` 통과(exit code 0), Node.js 검증 통과(`acquaintance`·`advocate`·`compensate`·`cultivate` 전체 뜻 포함 및 공통 빈도 우선 정렬 확인, 샘플 4종 96행 빈 셀·중복 0건 및 품사 불일치 뜻 제외 유지)
