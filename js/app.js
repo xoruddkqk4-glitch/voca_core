@@ -48,7 +48,7 @@
   function cacheElements() {
     const ids = [
       'xlsxWarningBanner', 'dismissBannerBtn',
-      'btnHeaderSample', 'btnHeaderExport', 'btnLoadSample', 'btnClearAll',
+      'btnHeaderSample', 'btnHeaderExport', 'btnClearAll',
       'dropZone', 'fileInput', 'wordbookList',
       'emptyState', 'btnEmptySelectFile', 'btnEmptyLoadSample',
       'dashboardContent', 'singleBookNotice',
@@ -310,7 +310,6 @@
     if (el.btnClearAll) el.btnClearAll.hidden = !hasBooks;
     // 빈 상태에서는 대표 온보딩 CTA에 집중하도록 상단 중복 샘플 버튼 숨김
     if (el.btnHeaderSample) el.btnHeaderSample.hidden = !hasBooks;
-    if (el.btnLoadSample) el.btnLoadSample.hidden = !hasBooks;
     if (el.dropZone) el.dropZone.classList.toggle('dropzone--compact', hasBooks);
 
     const ordered = state.wordbooks.slice().sort((a, b) => a.uploadOrder - b.uploadOrder);
@@ -1106,7 +1105,7 @@
     }
 
     if (el.btnEmptySelectFile) el.btnEmptySelectFile.addEventListener('click', openPicker);
-    [el.btnHeaderSample, el.btnLoadSample, el.btnEmptyLoadSample].forEach((btn) => {
+    [el.btnHeaderSample, el.btnEmptyLoadSample].forEach((btn) => {
       if (btn) btn.addEventListener('click', loadSampleWordbooks);
     });
     if (el.btnClearAll) el.btnClearAll.addEventListener('click', clearAllWordbooks);

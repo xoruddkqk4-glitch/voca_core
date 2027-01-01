@@ -6,8 +6,8 @@
   const DEFAULT_EXPORT_OPTIONS = {
     scope: 'all',          // 기본값: 언급된 모든 단어 전체 (N -> N-1 -> ... -> 1)
     includePos: true,
-    includeMerged: false,
-    includeCheck: true,
+    includeMerged: true,   // 기본 포함: 마지막 열 통합 뜻 (참고)
+    includeCheck: false,   // 옵션: 선택 시 마지막에 암기 체크 열 추가
     splitByTier: false
   };
 
@@ -62,36 +62,37 @@
     const opts = Object.assign({}, DEFAULT_EXPORT_OPTIONS, exportOptions || {});
     const fixedHeaders = analysis.fixedHeaders || [];
 
-    const headerRow = [
-      '번호',
-      '영단어',
+    const headerRow = ['번호', '영단어', '의미'];
+    if (opts.includePos) headerRow.push('품사');
+    headerRow.push(
       '출현 권수',
       '출현 비율(%)',
       '출현 등급',
       ...fixedHeaders.map((h) => h.header)
-    ];
-
-    if (opts.includePos) headerRow.push('품사');
+    );
     if (opts.includeMerged) headerRow.push('통합 뜻 (참고)');
     if (opts.includeCheck) headerRow.push('암기 체크');
 
     const aoa = [headerRow];
 
     records.forEach((rec, idx) => {
-      const row = [
-        idx + 1,
-        rec.displayWord,
+      const matchedMeaning = (VC.PosEngine && typeof VC.PosEngine.buildPosMatchedMeaning === 'function')
+        ? VC.PosEngine.buildPosMatchedMeaning(rec)
+        : (rec.mergedMeaning || '');
+
+      const row = [idx + 1, rec.displayWord, matchedMeaning];
+      if (opts.includePos) row.push(rec.pos || '');
+      row.push(
         rec.count,
         Number(rec.ratio.toFixed(1)),
         rec.tierLabel
-      ];
+      );
 
-      // 업로드 순서 고정 단어장별 개별 의미 열
+      // 카드/업로드 순서 고정 단어장별 개별 의미 열
       fixedHeaders.forEach((h) => {
         row.push(getWordbookMeaningCell(rec, h.wordbookId));
       });
 
-      if (opts.includePos) row.push(rec.pos || '');
       if (opts.includeMerged) row.push(rec.mergedMeaning || '');
       if (opts.includeCheck) row.push('☐');
 

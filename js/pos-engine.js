@@ -932,6 +932,324 @@
     return { pos: '', source: 'none' };
   }
 
+  function splitMeaningPhrases(text) {
+    const str = String(text == null ? '' : text);
+    const out = [];
+    let current = '';
+    let depth = 0;
+
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '(' || ch === '[' || ch === '［' || ch === '【' || ch === '〈' || ch === '《') {
+        depth++;
+        current += ch;
+      } else if (ch === ')' || ch === ']' || ch === '］' || ch === '】' || ch === '〉' || ch === '》') {
+        depth = Math.max(0, depth - 1);
+        current += ch;
+      } else if (depth === 0 && (ch === ',' || ch === ';' || ch === '/' || ch === '·' || ch === '\n')) {
+        const cleaned = current.replace(/^(?:[①-⑳•·▪▸\-*]+|\d+\s*[.)\]:\-])\s*/u, '').trim();
+        if (cleaned) out.push(cleaned);
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+
+    const tail = current.replace(/^(?:[①-⑳•·▪▸\-*]+|\d+\s*[.)\]:\-])\s*/u, '').trim();
+    if (tail) out.push(tail);
+    return out;
+  }
+
+  function parseTaggedMeaningSegments(rawMeaning) {
+    const s = String(rawMeaning == null ? '' : rawMeaning);
+    if (!s.trim()) return [];
+
+    const bracketRe = /[(［\[【〈《]\s*([가-힣a-zA-Z.,/·\s]+?)\s*[)］\]】〉》]/g;
+    const engAbbrRe = /(?:^|[\s([{\/;,·①-⑳])(adj|adv|prep|conj|pron|interj|int|vt|vi|aux|noun|verb|n|v|a)\.(?=$|[\s)\]}\/;,·가-힣])/gi;
+    const leadKorRe = /(?:^|[①-⑳;/\n]|\s{2,})\s*(명사|동사|형용사|부사|전치사|접속사|대명사|감탄사|명|동|형|부|전|접|대|감)\s*[.:：]\s*/g;
+
+    const candidates = [];
+    let m;
+
+    bracketRe.lastIndex = 0;
+    while ((m = bracketRe.exec(s)) !== null) {
+      const inner = m[1].trim();
+      if (!isPosToken(inner)) continue;
+      const norm = normalizePosString(inner);
+      if (!norm) continue;
+      candidates.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        pos: norm.includes(',') ? '' : norm
+      });
+    }
+
+    engAbbrRe.lastIndex = 0;
+    while ((m = engAbbrRe.exec(s)) !== null) {
+      const mapped = TOKEN_TO_KOREAN[m[1].toLowerCase()];
+      if (!mapped) continue;
+      const fullStart = m.index;
+      const fullEnd = m.index + m[0].length;
+      const tokenStart = fullEnd - (m[1].length + 1);
+      candidates.push({
+        start: Math.max(fullStart, tokenStart),
+        end: fullEnd,
+        pos: mapped
+      });
+    }
+
+    leadKorRe.lastIndex = 0;
+    while ((m = leadKorRe.exec(s)) !== null) {
+      const mapped = TOKEN_TO_KOREAN[m[1].toLowerCase()];
+      if (!mapped) continue;
+      const leadIdx = m[0].indexOf(m[1]);
+      candidates.push({
+        start: leadIdx >= 0 ? m.index + leadIdx : m.index,
+        end: m.index + m[0].length,
+        pos: mapped
+      });
+    }
+
+    if (!candidates.length) {
+      return [{ pos: '', text: s.trim() }];
+    }
+
+    candidates.sort((a, b) => (a.start !== b.start ? a.start - b.start : b.end - a.end));
+    const tags = [];
+    let lastEnd = -1;
+    candidates.forEach((cand) => {
+      if (cand.start < lastEnd) return;
+      tags.push(cand);
+      lastEnd = cand.end;
+    });
+
+    const segments = [];
+    const prefix = s.slice(0, tags[0].start).replace(/[,;/·\s]+$/g, '').trim();
+    if (prefix) {
+      segments.push({ pos: '', text: prefix });
+    }
+
+    for (let i = 0; i < tags.length; i++) {
+      const textEnd = i + 1 < tags.length ? tags[i + 1].start : s.length;
+      const text = s.slice(tags[i].end, textEnd).replace(/^[,;/·:\s]+|[,;/·\s]+$/g, '').trim();
+      if (text) {
+        segments.push({ pos: tags[i].pos, text });
+      }
+    }
+
+    return segments.length ? segments : [{ pos: '', text: s.trim() }];
+  }
+
+  function classifyKoreanPhrasePos(phrase) {
+    const raw = String(phrase == null ? '' : phrase).trim();
+    if (!raw || !/[가-힣]/.test(raw)) return '';
+
+    const hasTilde = /~/.test(raw);
+    const stripped = raw
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/[~.\s]+$/g, '')
+      .replace(/^[~\s]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!stripped || !/[가-힣]/.test(stripped)) return '';
+
+    const tokens = stripped.split(/\s+/).filter((t) => /[가-힣]/.test(t));
+    const last = tokens.length ? tokens[tokens.length - 1] : stripped;
+
+    // 접속사
+    const conjEndRe = /(?:하지만|그러나|비록|일지라도|때문에|이므로|할\s*때|하는\s*동안|한다면|인지|뿐만\s*아니라|또는|혹은|그리고|게다가|따라서|그러므로|반면에|만약|왜냐하면)$/;
+    const conjStartRe = /^(?:비록|만약|왜냐하면|그러나|하지만)(?:\s|$)/;
+    if (conjEndRe.test(stripped) || conjStartRe.test(stripped)) {
+      return '접속사';
+    }
+
+    // 전치사
+    const prepEndRe = /(?:에|에서|으로|로|까지|부터|동안|사이에|위에|아래에|앞에|뒤에|옆에|안에|밖에|대해|대하여|관해|관하여|위해|위하여|통해|통하여|따라|따라서|없이|함께|대신에|불구하고|때문에|에도|로서|로써|처럼|같이|보다|향해|넘어|지나|근처에|주위에)$/;
+    if (hasTilde && prepEndRe.test(last)) {
+      return '전치사';
+    }
+
+    // 형용사 (~다 형용 어간)
+    const adjDaRe = /(?:이다|아니다|없다|있다|같다|크다|작다|높다|낮다|좋다|나쁘다|길다|짧다|많다|적다|빠르다|느리다|쉽다|어렵다|밝다|어둡다|무겁다|가볍다|따뜻하다|차갑다|넓다|좁다|다르다|비슷하다|중요하다|필요하다|가능하다|분명하다|명확하다|충분하다|적절하다|정확하다|복잡하다|단순하다|유사하다|동일하다|심각하다|위험하다|안전하다|편리하다|불편하다|유용하다|부족하다|풍부하다|강하다|약하다|깊다|얕다)$/;
+    if (adjDaRe.test(last)) {
+      return '형용사';
+    }
+
+    // 부사
+    const advExactRe = /^(?:매우|아주|항상|자주|이미|아직|곧|또한|특히|결코|전혀|겨우|문득|갑자기|서로|함께|직접|대체로|보통|흔히|가끔|종종|거의|매번|더욱|훨씬|너무)$/;
+    const advEndRe = /(?:하게|히|적으로|로써|없이|스럽게|롭게|껏|대로|채로|듯이|리)$/;
+    const advRiNounExcludeRe = /^(?:거리|자리|소리|머리|허리|다리|꼬리|뿌리|유리|요리|수리|관리|원리|진리|권리|분리|정리|처리|심리|논리|물리|지리|윤리|대리|승리|금리|복리|사리|무리|비리|도리|고리|오리|파리|우리|마리|보리|서리|피리|구리)$/;
+    if (advExactRe.test(last) || (last.length >= 2 && advEndRe.test(last) && !advRiNounExcludeRe.test(last))) {
+      return '부사';
+    }
+
+    // 형용사 (관형형/수식형)
+    const adjModRe = /(?:적인|스러운|로운|없는|있는|같은|만한|당한|되는|하는|했던|알맞은|많은|적은|작은|높은|낮은|깊은|넓은|좁은|짧은|밝은|어두운|가까운|쉬운|어려운|새로운|부드러운|할|될|된|한|운|인|의|적)$/;
+    const adjInNounExcludeRe = /^(?:원인|범인|요인|개인|타인|군인|성인|거인|노인|신인|주인|여인|시인|애인|법인|부인|확인|승인|할인|공인|봉인|각인|낙인|유인|증인|죄인|지인|상인|장인)$/;
+    const adjHanNounExcludeRe = /^(?:제한|기한|시한|국한|극한|하한|상한|권한|원한|북한|남한)$/;
+    const adjJeokNounExcludeRe = /^(?:목적|성적|실적|업적|기적|흔적|면적|유적|서적|국적)$/;
+    const adjUnNounExcludeRe = /^(?:행운|기운)$/;
+    const adjHalNounExcludeRe = /^(?:역할|분할|할)$/;
+    if (
+      last.length >= 2 &&
+      adjModRe.test(last) &&
+      !adjInNounExcludeRe.test(last) &&
+      !adjHanNounExcludeRe.test(last) &&
+      !adjJeokNounExcludeRe.test(last) &&
+      !adjUnNounExcludeRe.test(last) &&
+      !adjHalNounExcludeRe.test(last)
+    ) {
+      return '형용사';
+    }
+
+    // 동사
+    const verbEndRe = /(?:하다|되다|시키다|지다|받다|나다|가다|오다|내다|두다|주다|치다|뜨다|쓰다|짓다|먹다|보다|잡다|들다|밀다|끌다|놓다|서다|살다|죽다|다)$/;
+    const verbExcludeRe = /(?:바다|마다|사이다|판다|팬다)$/;
+    if (last.length >= 2 && verbEndRe.test(last) && !verbExcludeRe.test(last)) {
+      return '동사';
+    }
+
+    return '명사';
+  }
+
+  function buildPosMatchedMeaning(record) {
+    if (!record) return '';
+    const targetPosList = String(record.pos || '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    const sources = Array.isArray(record.sources) ? record.sources : [];
+    const candidates = [];
+    const fallbackMap = new Map();
+    let seqCounter = 0;
+
+    sources.forEach((src) => {
+      const bookId = src.wordbookId || String(src.uploadOrder || '');
+      const bookOrder = Number(src.uploadOrder || 0);
+      const normSrcPos = normalizePosString(src.pos || '');
+      const srcSinglePos = normSrcPos && !normSrcPos.includes(',') ? normSrcPos : '';
+      const segments = parseTaggedMeaningSegments(src.meaning || '');
+
+      segments.forEach((seg) => {
+        const phrases = splitMeaningPhrases(seg.text);
+        phrases.forEach((phrase) => {
+          const text = phrase.replace(/\s+/g, ' ').trim();
+          if (!text) return;
+          const sig = text.replace(/\s+/g, '').toLowerCase();
+          const seq = seqCounter++;
+          const explicitPos = seg.pos || '';
+          const inferredPos = classifyKoreanPhrasePos(text);
+
+          candidates.push({
+            text,
+            sig,
+            explicitPos,
+            srcSinglePos,
+            inferredPos,
+            bookId,
+            bookOrder,
+            seq
+          });
+
+          if (!fallbackMap.has(sig)) {
+            fallbackMap.set(sig, {
+              text,
+              bookIds: new Set([bookId]),
+              bookOrder,
+              seq
+            });
+          } else {
+            const existing = fallbackMap.get(sig);
+            existing.bookIds.add(bookId);
+            if (bookOrder < existing.bookOrder) existing.bookOrder = bookOrder;
+            if (seq < existing.seq) existing.seq = seq;
+          }
+        });
+      });
+    });
+
+    const getTopFallback = (limit) => {
+      const sorted = Array.from(fallbackMap.values()).sort((a, b) => {
+        if (b.bookIds.size !== a.bookIds.size) return b.bookIds.size - a.bookIds.size;
+        if (a.bookOrder !== b.bookOrder) return a.bookOrder - b.bookOrder;
+        return a.seq - b.seq;
+      });
+      if (!sorted.length) return String(record.mergedMeaning || '').trim();
+      return sorted.slice(0, limit).map((item) => item.text).join(', ');
+    };
+
+    if (!targetPosList.length) {
+      return getTopFallback(3);
+    }
+
+    const pickForPos = (targetPos, maxCount) => {
+      const aggMap = new Map();
+      candidates.forEach((cand) => {
+        let priority = 0;
+        if (cand.explicitPos === targetPos) {
+          priority = 1;
+        } else if (!cand.explicitPos && cand.inferredPos === targetPos) {
+          priority = 2;
+        } else if (
+          !cand.explicitPos &&
+          cand.srcSinglePos === targetPos &&
+          (
+            !cand.inferredPos ||
+            cand.inferredPos === targetPos ||
+            (targetPos !== '명사' && targetPos !== '동사' && targetPos !== '형용사' && targetPos !== '부사')
+          )
+        ) {
+          priority = 3;
+        }
+
+        if (!priority) return;
+
+        if (!aggMap.has(cand.sig)) {
+          aggMap.set(cand.sig, {
+            text: cand.text,
+            bookIds: new Set([cand.bookId]),
+            bestPriority: priority,
+            bookOrder: cand.bookOrder,
+            seq: cand.seq
+          });
+        } else {
+          const existing = aggMap.get(cand.sig);
+          existing.bookIds.add(cand.bookId);
+          if (priority < existing.bestPriority) existing.bestPriority = priority;
+          if (cand.bookOrder < existing.bookOrder) existing.bookOrder = cand.bookOrder;
+          if (cand.seq < existing.seq) existing.seq = cand.seq;
+        }
+      });
+
+      return Array.from(aggMap.values())
+        .sort((a, b) => {
+          if (a.bestPriority !== b.bestPriority) return a.bestPriority - b.bestPriority;
+          if (b.bookIds.size !== a.bookIds.size) return b.bookIds.size - a.bookIds.size;
+          if (a.bookOrder !== b.bookOrder) return a.bookOrder - b.bookOrder;
+          return a.seq - b.seq;
+        })
+        .slice(0, maxCount)
+        .map((item) => item.text);
+    };
+
+    if (targetPosList.length === 1) {
+      const matched = pickForPos(targetPosList[0], 3);
+      return matched.length ? matched.join(', ') : getTopFallback(3);
+    }
+
+    const parts = [];
+    targetPosList.forEach((pos) => {
+      const matched = pickForPos(pos, 2);
+      if (matched.length) {
+        parts.push(`[${pos}] ${matched.join(', ')}`);
+      }
+    });
+
+    return parts.length ? parts.join(' / ') : getTopFallback(3);
+  }
+
   VC.PosEngine = {
     POS_ORDER,
     POS_SOURCE_PRIORITY,
@@ -939,6 +1257,9 @@
     normalizePosString,
     isPosToken,
     extractPosFromMeaning,
+    parseTaggedMeaningSegments,
+    classifyKoreanPhrasePos,
+    buildPosMatchedMeaning,
     lookupDict,
     inferPosFromKoreanMeaning,
     inferPosFromEnglishSuffix,

@@ -62,7 +62,6 @@
           </p>
         </div>
         <div class="section-head__actions">
-          <button type="button" class="btn btn--ghost btn--sm" id="btnLoadSample">샘플 4종 체험</button>
           <button type="button" class="btn btn--ghost btn--sm btn--danger-text" id="btnClearAll" hidden>전체 삭제</button>
         </div>
       </div>
@@ -101,14 +100,15 @@
         <div class="empty-preview__row">
           <span class="preview-col preview-col--meta">번호</span>
           <span class="preview-col preview-col--meta">영단어</span>
+          <span class="preview-col preview-col--meta">의미</span>
+          <span class="preview-col preview-col--meta">품사</span>
           <span class="preview-col preview-col--meta">출현 권수</span>
           <span class="preview-col preview-col--meta">출현 비율(%)</span>
           <span class="preview-col preview-col--meta">출현 등급</span>
           <span class="preview-col preview-col--book">#1 단어장 이름</span>
           <span class="preview-col preview-col--book">#2 단어장 이름</span>
           <span class="preview-col preview-col--book">#3 단어장 이름</span>
-          <span class="preview-col preview-col--meta">품사</span>
-          <span class="preview-col preview-col--meta">암기 체크</span>
+          <span class="preview-col preview-col--meta">통합 뜻 (참고)</span>
         </div>
       </div>
 
@@ -337,11 +337,11 @@
                 <span>품사 열 포함</span>
               </label>
               <label class="check-item">
-                <input type="checkbox" id="expIncludeMerged">
+                <input type="checkbox" id="expIncludeMerged" checked>
                 <span>통합 뜻 (참고) 열 추가</span>
               </label>
               <label class="check-item">
-                <input type="checkbox" id="expIncludeCheck" checked>
+                <input type="checkbox" id="expIncludeCheck">
                 <span>암기 체크(☐) 열 포함</span>
               </label>
               <label class="check-item">
