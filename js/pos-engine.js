@@ -1262,21 +1262,21 @@
       });
     });
 
-    const getTopFallback = (limit) => {
+    const getTopFallback = () => {
       const sorted = Array.from(fallbackMap.values()).sort((a, b) => {
         if (b.bookIds.size !== a.bookIds.size) return b.bookIds.size - a.bookIds.size;
         if (a.bookOrder !== b.bookOrder) return a.bookOrder - b.bookOrder;
         return a.seq - b.seq;
       });
       if (!sorted.length) return String(record.mergedMeaning || '').trim();
-      return sorted.slice(0, limit).map((item) => item.text).join(', ');
+      return sorted.map((item) => item.text).join(', ');
     };
 
     if (!targetPosList.length) {
-      return getTopFallback(2);
+      return getTopFallback();
     }
 
-    const pickForPos = (targetPos, maxCount) => {
+    const pickForPos = (targetPos) => {
       const aggMap = new Map();
       candidates.forEach((cand) => {
         let priority = 0;
@@ -1317,31 +1317,30 @@
 
       return Array.from(aggMap.values())
         .sort((a, b) => {
-          if (a.bestPriority !== b.bestPriority) return a.bestPriority - b.bestPriority;
           if (b.bookIds.size !== a.bookIds.size) return b.bookIds.size - a.bookIds.size;
+          if (a.bestPriority !== b.bestPriority) return a.bestPriority - b.bestPriority;
           if (a.bookOrder !== b.bookOrder) return a.bookOrder - b.bookOrder;
           return a.seq - b.seq;
         })
-        .slice(0, maxCount)
         .map((item) => item.text);
     };
 
     if (targetPosList.length === 1) {
       const pos = targetPosList[0];
-      const matched = pickForPos(pos, 2);
-      const body = matched.length ? matched.join(', ') : getTopFallback(2);
+      const matched = pickForPos(pos);
+      const body = matched.length ? matched.join(', ') : getTopFallback();
       return body ? `[${pos}] ${body}` : '';
     }
 
     const parts = [];
     targetPosList.forEach((pos) => {
-      const matched = pickForPos(pos, 2);
+      const matched = pickForPos(pos);
       if (matched.length) {
         parts.push(`[${pos}] ${matched.join(', ')}`);
       }
     });
 
-    return parts.length ? parts.join(' / ') : getTopFallback(2);
+    return parts.length ? parts.join(' / ') : getTopFallback();
   }
 
   VC.PosEngine = {
